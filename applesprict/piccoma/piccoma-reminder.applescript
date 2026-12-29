@@ -99,6 +99,7 @@ on run argv
 
 	-- 配列を使ってリマインダー作成
 	set skippedList to {}
+	set keptList to {}
 	set touchedIndices to {}
 
 	repeat with i from 1 to (count of noticeTextList)
@@ -143,7 +144,13 @@ on run argv
 						set needsDueDateUpdate to (cachedDueDate is not missing value)
 					end if
 
-					if needsRename or needsDueDateUpdate then
+					-- 既存の期限の方が後なら、名前も期限も変更せず警告だけ出す
+					set keepExisting to false
+					if hasDueDate then set keepExisting to my isExistingLater(item foundIndex of cachedDueDates, dueDate)
+
+					if keepExisting then
+						set end of keptList to (productTitle & " (既存: " & cachedDueDate & " / 今回: " & dueDate & ")")
+					else if needsRename or needsDueDateUpdate then
 						tell application "Reminders"
 							tell list "漫画"
 								set existingReminder to reminder id (item foundIndex of cachedIds)
@@ -232,6 +239,11 @@ on run argv
 	if (count of completedExpiredList) > 0 then
 		if alertText is not "" then set alertText to alertText & "\n\n"
 		set alertText to alertText & "完了(期限切れ):\n" & (my joinList(completedExpiredList, "\n"))
+	end if
+
+	if (count of keptList) > 0 then
+		if alertText is not "" then set alertText to alertText & "\n\n"
+		set alertText to alertText & "⚠️ 既存の期限の方が後のため更新なし:\n" & (my joinList(keptList, "\n"))
 	end if
 
 	if (count of skippedList) > 0 then
@@ -336,6 +348,11 @@ on indexOf(theList, theValue)
 	end repeat
 	return 0
 end indexOf
+
+on isExistingLater(cachedDueDate, dueDate)
+	if cachedDueDate is missing value then return false
+	return cachedDueDate > dueDate
+end isExistingLater
 
 -- extract-date.js の出力 "YYYY/M/D HH:MM" をロケール非依存で date に変換する
 on makeDateFromString(dateString)

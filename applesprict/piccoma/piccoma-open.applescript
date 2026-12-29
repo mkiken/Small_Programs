@@ -1,14 +1,15 @@
--- ピッコマの「¥0+」と「爆読み¥0」の漫画詳細ページをN件開く
+-- ピッコマの「¥0+」と「爆読み¥0」の漫画詳細ページのうち、リマインダー「漫画」に未登録の作品をN件開く
 -- Chromeなどからサービスで呼んだり、osascriptコマンドで呼んだりとサービス経由だととても重いので、automatorからアプリケーションとして起動するとよい
 -- ログイン切れ時はピッコマのXログインを開き、本棚へ戻るのを待って処理を続行する
 -- 作品タブは間隔を空けて開き、Too Many Requestsになったタブは間隔を空けて再読込する
--- フラグ: --count N でページ数、--silent で完了アラート抑制、--reminder で開いた作品タブに対して piccoma-reminder.applescript を続けて実行する
+-- フラグ: --count N でページ数、--max-scan N で本棚の先頭から調べる対象作品数、--silent で完了アラート抑制、--reminder で開いた作品タブに対して piccoma-reminder.applescript を続けて実行する
 
 on run argv
 	-- フラグ解析
 	set showAlert to true
 	set runReminder to false
 	set pageCount to 5 -- デフォルト値
+	set maxScanCount to 100 -- 本棚の先頭から調べる対象作品数のデフォルト値
 	set maxPageCount to 20 -- 誤指定によるタブの大量オープンを防ぐ上限
 
 	set i to 1
@@ -33,6 +34,23 @@ on run argv
 				end try
 			else
 				display dialog "--countフラグにはページ数を指定してください。" with icon stop with title "引数エラー"
+				error number -128
+			end if
+		else if arg is "--max-scan" or arg is "-m" then
+			if i + 1 <= (count of argv) then
+				try
+					set maxScanCount to (item (i + 1) of argv as integer)
+				on error
+					display dialog "調査件数には数値を指定してください。" with icon stop with title "引数エラー"
+					error number -128
+				end try
+				if maxScanCount < 1 then
+					display dialog "調査件数には1以上の数値を指定してください。" with icon stop with title "引数エラー"
+					error number -128
+				end if
+				set i to i + 1
+			else
+				display dialog "--max-scanフラグには調査件数を指定してください。" with icon stop with title "引数エラー"
 				error number -128
 			end if
 		end if
@@ -67,7 +85,7 @@ on run argv
 				error number -128
 			end if
 
-			-- 対象バッジを持つリンクを取得（対象作品なしが確定していればJavaScript実行ごと省く）
+			-- 対象バッジを持つリンクと作品名を「URL<TAB>作品名」の行で取得（対象作品なしが確定していればJavaScript実行ごと省く）
 			set targetLinks to ""
 			if bookshelfState is "ready" then
 				set targetLinks to (execute historyTab javascript "
@@ -75,26 +93,33 @@ on run argv
 	                               const links = [];
 	                               const seen = new Set();
 	                               const badges = document.querySelectorAll('.PCOM-prdList_badge_freeplus, .PCOM-prdList_badge_bingefree');
-	                               for (let i = 0; i < badges.length && links.length < " & pageCount & "; i++) {
+	                               for (let i = 0; i < badges.length && links.length < " & maxScanCount & "; i++) {
 	                                       const badge = badges[i];
 	                                       const link = badge.closest('a');
 	                                       if (link && link.href && !seen.has(link.href)) {
 	                                               seen.add(link.href);
-	                                               links.push(link.href);
+	                                               const cover = link.querySelector('img[alt]');
+	                                               const title = cover ? cover.alt.trim().replace(/\\s/g, ' ') : '';
+	                                               links.push(link.href + '\\t' + title);
 	                                       }
 	                               }
-	                               return links.join(',');
+	                               return links.join('\\n');
 	                       })()
 	               ") as text
 			end if
 
-			-- 取得したリンクを新しいタブで開く（Too Many Requests予防のためタブ間に短い待機を入れる）
+			-- リマインダー未登録の作品だけを新しいタブで開く（Too Many Requests予防のためタブ間に短い待機を入れる）
 			if targetLinks is not "" then
-				set linkList to my splitText(targetLinks, ",")
-				repeat with linkURL in linkList
-					if openedCount > 0 then delay tabOpenInterval
-					make new tab with properties {URL:linkURL}
-					set openedCount to openedCount + 1
+				set registeredTitles to my fetchActiveTitles(startTime)
+				repeat with linkLine in my splitText(targetLinks, linefeed)
+					if openedCount ≥ pageCount then exit repeat
+					-- Chromeのtell内ではtabがタブのクラスと解釈されるため、タブ文字は文字コードで指定する
+					set {linkURL, linkTitle} to my splitText(linkLine as text, character id 9)
+					if registeredTitles does not contain {linkTitle} then
+						if openedCount > 0 then delay tabOpenInterval
+						make new tab with properties {URL:linkURL}
+						set openedCount to openedCount + 1
+					end if
 				end repeat
 			end if
 		end tell
@@ -106,7 +131,7 @@ on run argv
 	-- 統合モード: 開いた作品タブへ続けてリマインダー登録までを一気に実行する（ページ読み込み待ちはreminder側のポーリングが担う）
 	-- run script内ではpath to meが呼び出し元を指すため、スクリプトフォルダを引数で渡す
 	set reminderExecuted to false
-	if runReminder and bookshelfState is "ready" then
+	if runReminder and openedCount > 0 then
 		set scriptFolder to (do shell script "dirname " & quoted form of POSIX path of (path to me))
 		set reminderSource to read POSIX file (scriptFolder & "/piccoma-reminder.applescript") as «class utf8»
 		run script reminderSource with parameters {scriptFolder}
@@ -119,9 +144,48 @@ on run argv
 	if showAlert and not reminderExecuted then
 		set alertMessage to "実行時間: " & elapsedSeconds & "秒"
 		if bookshelfState is "no_target" then set alertMessage to "対象作品はありませんでした。" & return & alertMessage
+		if bookshelfState is "ready" and openedCount is 0 then set alertMessage to "未登録の対象作品はありませんでした。" & return & alertMessage
 		display alert "オープン完了" message alertMessage
 	end if
 end run
+
+-- 「漫画」リストの未完了リマインダーから、登録済みとみなす作品名の一覧を取得する（遅いwhoseクエリはここの1回だけ）
+on fetchActiveTitles(now)
+	set reminderNames to {}
+	set reminderDueDates to {}
+	try
+		tell application "Reminders"
+			tell list "漫画"
+				set reminderProps to properties of (reminders whose completed is false)
+			end tell
+			repeat with reminderRec in reminderProps
+				set end of reminderNames to name of reminderRec
+				set end of reminderDueDates to due date of reminderRec
+			end repeat
+		end tell
+	on error
+		display alert "リマインダーリスト「漫画」にアクセスできません" message "Remindersに「漫画」リストが存在するか、アクセス許可を確認してから再実行してください。" as critical
+		error number -128
+	end try
+	return my activeTitles(reminderNames, reminderDueDates, now)
+end fetchActiveTitles
+
+-- 期限切れは新しい期限を取り直すため未登録扱いとし、残りを「爆読み¥0」の接頭辞なしの作品名で返す
+on activeTitles(reminderNames, reminderDueDates, now)
+	set bingeFreePrefix to "【爆読み¥0】"
+	set titles to {}
+	repeat with i from 1 to (count of reminderNames)
+		set reminderName to item i of reminderNames
+		set reminderDueDate to item i of reminderDueDates
+		if reminderDueDate is missing value or reminderDueDate ≥ now then
+			if reminderName starts with bingeFreePrefix and reminderName is not bingeFreePrefix then
+				set reminderName to text ((count of bingeFreePrefix) + 1) thru -1 of reminderName
+			end if
+			set end of titles to reminderName
+		end if
+	end repeat
+	return titles
+end activeTitles
 
 on splitText(theText, delimiter)
 	set oldDelims to AppleScript's text item delimiters

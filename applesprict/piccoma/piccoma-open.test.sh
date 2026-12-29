@@ -82,12 +82,22 @@ assert_contains 'arg is "--reminder" or arg is "-r"' 'reminder integration flag 
 assert_contains '/piccoma-reminder.applescript' 'reminder script source is loaded from the script folder'
 assert_contains 'run script reminderSource with parameters {scriptFolder}' 'integrated mode chains into piccoma-reminder with the script folder'
 assert_order 'make new tab with properties {URL:linkURL}' 'run script reminderSource' 'tabs are opened before the reminder chain runs'
-assert_contains 'if runReminder and bookshelfState is "ready"' 'reminder chain runs only when target tabs were opened'
+assert_contains 'if runReminder and openedCount > 0' 'reminder chain runs only when target tabs were opened'
 assert_contains 'if showAlert and not reminderExecuted' 'open alert is suppressed when the reminder chain shows its own alert'
 
 # --count の上限で誤指定によるタブの大量オープンを防ぐ
 assert_contains 'set maxPageCount to 20' 'page count upper bound constant exists'
 assert_contains 'pageCount > maxPageCount' 'page count upper bound is enforced'
+
+# 登録済み作品は開かず、本棚の調査件数は --max-scan で制限する
+assert_contains 'arg is "--max-scan" or arg is "-m"' 'scan limit flag is parsed'
+assert_contains 'set maxScanCount to 100' 'scan limit defaults to 100'
+assert_contains 'links.length < " & maxScanCount & "' 'link extraction is bounded by the scan limit'
+assert_contains 'splitText(linkLine as text, character id 9)' 'tab character is not confused with the Chrome tab class'
+assert_contains 'if openedCount ≥ pageCount then exit repeat' 'page count applies to opened tabs only'
+assert_order 'my fetchActiveTitles(startTime)' 'make new tab with properties {URL:linkURL}' 'registered titles are fetched before tabs are opened'
+assert_contains 'リマインダーリスト「漫画」にアクセスできません' 'missing reminders list shows an explicit alert'
+assert_contains '未登録の対象作品はありませんでした。' 'nothing-to-open result is reported'
 
 compiled_script=$(/usr/bin/mktemp -t piccoma-open-test)
 cleanup() {
@@ -101,5 +111,22 @@ for target in "$script_path" "$reminder_script_path"; do
 		exit 1
 	fi
 done
+
+# 期限切れは除外し、期限が未来または期限なしの作品だけを接頭辞なしの名前で返す
+osacompile -o "$compiled_script" "$script_path"
+actual=$(osascript - "$compiled_script" <<'APPLESCRIPT'
+on run argv
+	set target to load script POSIX file (item 1 of argv)
+	set baseDate to current date
+	set titles to target's activeTitles({"未来", "期限なし", "期限切れ", "【爆読み¥0】接頭辞付き"}, {baseDate + 60, missing value, baseDate - 60, baseDate + 60}, baseDate)
+	set AppleScript's text item delimiters to ","
+	return titles as text
+end run
+APPLESCRIPT
+)
+if [[ "$actual" != '未来,期限なし,接頭辞付き' ]]; then
+	printf 'FAIL: activeTitles returned "%s".\n' "$actual" >&2
+	exit 1
+fi
 
 printf 'PASS: piccoma-open bookshelf handling is present.\n'

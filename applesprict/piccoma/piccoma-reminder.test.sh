@@ -67,4 +67,34 @@ assert_contains 'if autoCompleteExpired and hasTargetProduct then' 'cleanup runs
 assert_contains 'set completed of' 'expired reminders are marked completed'
 assert_contains '完了(期限切れ)' 'completed expired reminders are reported in the alert'
 
+# 既存の期限の方が後なら更新せず、アラートで警告する
+assert_contains '既存の期限の方が後のため更新なし' 'kept reminders are reported in the alert'
+assert_contains 'my isExistingLater(item foundIndex of cachedDueDates, dueDate)' 'later existing due date is checked before updating'
+
+compiled_script=$(/usr/bin/mktemp -t piccoma-reminder-test)
+cleanup() {
+	/bin/rm -f "$compiled_script"
+}
+trap cleanup EXIT
+
+osacompile -o "$compiled_script" "$script_path"
+# 順に: 既存が先 / 同じ / 既存が前 / 既存が期限なし
+actual=$(osascript - "$compiled_script" <<'APPLESCRIPT'
+on run argv
+	set target to load script POSIX file (item 1 of argv)
+	set newDate to current date
+	set results to {}
+	repeat with existingDate in {newDate + 60, newDate, newDate - 60, missing value}
+		set end of results to target's isExistingLater(contents of existingDate, newDate)
+	end repeat
+	set AppleScript's text item delimiters to ","
+	return results as text
+end run
+APPLESCRIPT
+)
+if [[ "$actual" != 'true,false,false,false' ]]; then
+	printf 'FAIL: isExistingLater returned "%s".\n' "$actual" >&2
+	exit 1
+fi
+
 printf 'PASS: piccoma-reminder consolidation is present.\n'
