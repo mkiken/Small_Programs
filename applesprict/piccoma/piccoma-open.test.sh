@@ -83,7 +83,7 @@ assert_contains '/piccoma-reminder.applescript' 'reminder script source is loade
 assert_contains 'run script reminderSource with parameters {scriptFolder}' 'integrated mode chains into piccoma-reminder with the script folder'
 assert_order 'make new tab with properties {URL:linkURL}' 'run script reminderSource' 'tabs are opened before the reminder chain runs'
 assert_contains 'if runReminder and openedCount > 0' 'reminder chain runs only when target tabs were opened'
-assert_contains 'if showAlert and not reminderExecuted' 'open alert is suppressed when the reminder chain shows its own alert'
+assert_contains 'if (showAlert and not reminderExecuted) or openedCount is 0 then' 'open alert is suppressed by the reminder chain or --silent, except when nothing was opened'
 
 # --count の上限で誤指定によるタブの大量オープンを防ぐ
 assert_contains 'set maxPageCount to 20' 'page count upper bound constant exists'

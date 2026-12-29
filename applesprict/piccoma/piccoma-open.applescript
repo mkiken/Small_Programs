@@ -2,7 +2,7 @@
 -- Chromeなどからサービスで呼んだり、osascriptコマンドで呼んだりとサービス経由だととても重いので、automatorからアプリケーションとして起動するとよい
 -- ログイン切れ時はピッコマのXログインを開き、本棚へ戻るのを待って処理を続行する
 -- 作品タブは間隔を空けて開き、Too Many Requestsになったタブは間隔を空けて再読込する
--- フラグ: --count N でページ数、--max-scan N で本棚の先頭から調べる対象作品数、--silent で完了アラート抑制、--reminder で開いた作品タブに対して piccoma-reminder.applescript を続けて実行する
+-- フラグ: --count N でページ数、--max-scan N で本棚の先頭から調べる対象作品数、--silent で完了アラート抑制（1件も開かなかったときは表示）、--reminder で開いた作品タブに対して piccoma-reminder.applescript を続けて実行する
 
 on run argv
 	-- フラグ解析
@@ -141,7 +141,8 @@ on run argv
 	set endTime to (current date)
 	set elapsedSeconds to (endTime - startTime) as integer
 
-	if showAlert and not reminderExecuted then
+	-- 1件も開かなかったときは、無反応に見えないよう--silentでも知らせる
+	if (showAlert and not reminderExecuted) or openedCount is 0 then
 		set alertMessage to "実行時間: " & elapsedSeconds & "秒"
 		if bookshelfState is "no_target" then set alertMessage to "対象作品はありませんでした。" & return & alertMessage
 		if bookshelfState is "ready" and openedCount is 0 then set alertMessage to "未登録の対象作品はありませんでした。" & return & alertMessage
